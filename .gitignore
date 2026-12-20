@@ -1,0 +1,6 @@
+/target
+/dist
+/backups
+/tools
+/firmware/*.bin
+*.reg
