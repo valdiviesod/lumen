@@ -1,11 +1,20 @@
-//! Muestreo de pantalla en Wayland (grim) con respaldo X11 (import de ImageMagick no requerido):
-//! se captura a baja escala y se reduce a una miniatura W×H en BGRA.
+//! Muestreo de pantalla en Wayland con grim (monitor enfocado en Hyprland):
+//! a tamaño real y se reduce a una miniatura W×H en BGRA.
 use std::process::{Command, Stdio};
 
 use super::{H, W};
 
 pub struct Sampler {
     pub px: Vec<u8>,
+    output: Option<String>,
+    output_at: Option<std::time::Instant>,
+}
+
+/// Monitor enfocado en Hyprland (None fuera de Hyprland: grim captura todo).
+fn focused_output() -> Option<String> {
+    let o = Command::new("hyprctl").args(["monitors", "-j"]).stderr(Stdio::null()).output().ok()?;
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).ok()?;
+    v.as_array()?.iter().find(|m| m["focused"].as_bool() == Some(true))?["name"].as_str().map(String::from)
 }
 
 /// Decodifica un PPM binario (P6) de 8 bits.
@@ -38,12 +47,22 @@ fn ppm(b: &[u8]) -> Option<(usize, usize, &[u8])> {
 
 impl Sampler {
     pub fn new() -> Self {
-        Sampler { px: vec![0; (W * H * 4) as usize] }
+        Sampler { px: vec![0; (W * H * 4) as usize], output: None, output_at: None }
     }
 
     /// Captura y deja píxeles BGRA de W×H.
     pub fn grab(&mut self) -> bool {
-        let Ok(out) = Command::new("grim").args(["-t", "ppm", "-s", "0.1", "-"]).stderr(Stdio::null()).output() else { return false };
+        // Escalar dentro de grim es lento; capturamos un monitor a tamaño real y reducimos aquí.
+        if self.output_at.map_or(true, |t| t.elapsed().as_secs() >= 2) {
+            self.output = focused_output();
+            self.output_at = Some(std::time::Instant::now());
+        }
+        let mut cmd = Command::new("grim");
+        cmd.args(["-t", "ppm"]);
+        if let Some(o) = &self.output {
+            cmd.args(["-o", o]);
+        }
+        let Ok(out) = cmd.arg("-").stderr(Stdio::null()).output() else { return false };
         if !out.status.success() {
             return false;
         }
@@ -56,8 +75,8 @@ impl Sampler {
             for tx in 0..W as usize {
                 let (x0, x1) = (tx * w / W as usize, ((tx + 1) * w / W as usize).max(tx * w / W as usize + 1).min(w));
                 let (mut r, mut g, mut b, mut n) = (0u32, 0u32, 0u32, 0u32);
-                for y in y0..y1 {
-                    for x in x0..x1 {
+                for y in (y0..y1).step_by(2) {
+                    for x in (x0..x1).step_by(2) {
                         let i = (y * w + x) * 3;
                         r += d[i] as u32;
                         g += d[i + 1] as u32;

@@ -10,15 +10,15 @@ pub struct HidDevice {
     numbered: bool,
 }
 
-/// Primer Usage Page / Usage de nivel superior y si hay report IDs.
-fn parse_descriptor(d: &[u8]) -> (u16, u16, bool) {
-    let (mut page, mut usage, mut numbered) = (None, None, false);
+/// Colecciones de nivel superior (usage page, usage) y si hay report IDs.
+/// En Linux un mismo hidraw puede agrupar varias (p. ej. teclado + HID++).
+fn parse_descriptor(d: &[u8]) -> (Vec<(u16, u16)>, bool) {
+    let (mut tops, mut numbered) = (Vec::new(), false);
+    let (mut page, mut usage, mut depth) = (0u16, None::<u32>, 0i32);
     let mut i = 0;
-    let mut collections = 0;
     while i < d.len() {
         let b = d[i];
         if b == 0xFE {
-            // item largo
             let n = *d.get(i + 1).unwrap_or(&0) as usize;
             i += 3 + n;
             continue;
@@ -29,15 +29,26 @@ fn parse_descriptor(d: &[u8]) -> (u16, u16, bool) {
             v |= (*d.get(i + 1 + k).unwrap_or(&0) as u32) << (8 * k);
         }
         match b & 0xFC {
-            0x04 if page.is_none() => page = Some(v as u16),
-            0x08 if usage.is_none() && collections == 0 => usage = Some(v as u16),
-            0xA0 => collections += 1,
+            0x04 => page = v as u16,
+            0x08 if usage.is_none() => usage = Some(v),
             0x84 => numbered = true,
+            0xA0 => {
+                if depth == 0 {
+                    let u = usage.unwrap_or(0);
+                    // usage de 4 bytes incluye su propia page
+                    let p = if size == 4 { (u >> 16) as u16 } else { page };
+                    tops.push((p, u as u16));
+                }
+                depth += 1;
+                usage = None;
+            }
+            0xC0 => depth -= 1,
+            0x80 | 0x90 | 0xB0 => usage = None,
             _ => {}
         }
         i += 1 + size;
     }
-    (page.unwrap_or(0), usage.unwrap_or(0), numbered)
+    (tops, numbered)
 }
 
 fn hex(s: &str) -> u32 {
@@ -57,8 +68,8 @@ pub fn find(vid: u16, pid: u16, usage_page: u16, usage: u16) -> Option<(PathBuf,
             continue;
         }
         let Ok(desc) = std::fs::read(sys.join("report_descriptor")) else { continue };
-        let (pg, us, numbered) = parse_descriptor(&desc);
-        if pg == usage_page && us == usage {
+        let (tops, numbered) = parse_descriptor(&desc);
+        if tops.contains(&(usage_page, usage)) {
             return Some((Path::new("/dev").join(e.file_name()), numbered));
         }
     }

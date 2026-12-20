@@ -31,7 +31,7 @@ Run the generated `.exe` to open the installer. Flags:
 
 ## Linux
 
-Tested on Arch (Omarchy / Hyprland, Wayland). Requirements: Rust, GTK 3, `libayatana-appindicator` (tray icon) and `grim` (screen capture on Wayland).
+Tested on Arch (Omarchy, Hyprland 0.57, Wayland). Requirements: Rust, GTK 3, `libayatana-appindicator` (tray icon) and `grim` (screen capture; on Hyprland it captures the focused monitor).
 
 ```bash
 ./linux/install.sh
@@ -42,7 +42,13 @@ It builds the release binary, installs the udev rule `linux/70-lumen.rules` (ask
 - a menu entry in `~/.local/share/applications/lumen.desktop`;
 - an autostart entry in `~/.config/autostart/lumen.desktop` (when "Iniciar con el sistema" is on).
 
-Config lives in `~/.config/lumen/config.json`. On Hyprland, closing the window hides it in the special workspace `special:lumen`; the tray icon or running `lumen` again brings it back. Uninstall from Ajustes or with `lumen --uninstall`.
+Config lives in `~/.config/lumen/config.json`. On Hyprland, closing the window hides it in the special workspace `special:lumen`; the tray icon or running `lumen` again brings it back. To open it floating at its full size, add to `~/.config/hypr/hyprland.lua`:
+
+```lua
+o.window({ class = "^(lumen)$" }, { float = true, center = true, size = { 1180, 760 } })
+```
+
+Uninstall from Ajustes or with `lumen --uninstall`.
 
 ## R65 firmware (optional, at your own risk)
 

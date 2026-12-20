@@ -135,15 +135,31 @@ fn hypr(args: &[&str]) -> Option<String> {
 fn win() -> String {
     format!("pid:{}", std::process::id())
 }
+/// Ejecuta un dispatcher: sintaxis Lua (Hyprland >= 0.57) y, si falla, la clásica.
+fn dispatch(lua: String, legacy: &[&str]) {
+    if hypr(&["dispatch", &lua]).map(|o| o.trim() == "ok").unwrap_or(false) {
+        return;
+    }
+    let mut a = vec!["dispatch"];
+    a.extend_from_slice(legacy);
+    let _ = hypr(&a);
+}
+fn hypr_move(ws: &str, w: &str) {
+    dispatch(format!("hl.dsp.window.move({{workspace='{ws}', window='{w}', follow=false}})"), &["movetoworkspacesilent", &format!("{ws},{w}")]);
+}
+fn hypr_show(w: &str) {
+    let ws = hypr(&["activeworkspace", "-j"])
+        .and_then(|j| serde_json::from_str::<serde_json::Value>(&j).ok())
+        .and_then(|v| v["id"].as_i64())
+        .unwrap_or(1)
+        .to_string();
+    hypr_move(&ws, w);
+    dispatch(format!("hl.dsp.focus({{window='{w}'}})"), &["focuswindow", w]);
+}
 
 pub fn show_window() {
     if hyprland() {
-        let ws = hypr(&["activeworkspace", "-j"])
-            .and_then(|j| serde_json::from_str::<serde_json::Value>(&j).ok())
-            .and_then(|v| v["id"].as_i64())
-            .unwrap_or(1);
-        let _ = hypr(&["dispatch", "movetoworkspace", &format!("{ws},{}", win())]);
-        let _ = hypr(&["dispatch", "focuswindow", &win()]);
+        hypr_show(&win());
     }
     if let Some(c) = CTX.get() {
         c.send_viewport_cmd(eframe::egui::ViewportCommand::Visible(true));
@@ -153,28 +169,21 @@ pub fn show_window() {
 }
 pub fn hide_window() {
     if hyprland() {
-        let _ = hypr(&["dispatch", "movetoworkspacesilent", &format!("special:lumen,{}", win())]);
+        hypr_move("special:lumen", &win());
     } else if let Some(c) = CTX.get() {
         c.send_viewport_cmd(eframe::egui::ViewportCommand::Visible(false));
     }
 }
 
-/// true si somos la única instancia; si no, avisa a la existente para que se muestre.
+/// true si somos la única instancia; si no, muestra la existente.
 pub fn single_instance() -> bool {
     let dir = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
     let lock = dir.join("lumen.lock");
     let Ok(f) = std::fs::OpenOptions::new().create(true).truncate(false).write(true).read(true).open(&lock) else { return true };
     if f.try_lock().is_err() {
-        // la otra instancia escribe su pid; la mostramos
         if let Ok(pid) = std::fs::read_to_string(dir.join("lumen.pid")) {
             if hyprland() {
-                let w = format!("pid:{}", pid.trim());
-                let ws = hypr(&["activeworkspace", "-j"])
-                    .and_then(|j| serde_json::from_str::<serde_json::Value>(&j).ok())
-                    .and_then(|v| v["id"].as_i64())
-                    .unwrap_or(1);
-                let _ = hypr(&["dispatch", "movetoworkspace", &format!("{ws},{w}")]);
-                let _ = hypr(&["dispatch", "focuswindow", &w]);
+                hypr_show(&format!("pid:{}", pid.trim()));
             }
         }
         return false;

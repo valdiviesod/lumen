@@ -106,7 +106,7 @@ impl Mouse {
         let mut r = [0u8; 20];
         while Instant::now() < end {
             let n = self.dev.read(&mut r, 200).map_err(|_| HppError("Mouse desconectado".into()))?;
-            if n < 4 || r[1] != 0xFF {
+            if n < 4 || (r[0] != 0x11 && r[0] != 0x10) || r[1] != 0xFF {
                 continue;
             }
             if r[2] == 0xFF && r[3] == idx && (r[4] & 0x0F) == SWID {
