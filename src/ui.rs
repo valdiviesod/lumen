@@ -66,9 +66,40 @@ fn light(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("light".into()))
 }
 
+/// Traduce los glifos de Segoe MDL2 a Nerd Font en Linux.
+fn ic(g: &'static str) -> &'static str {
+    if cfg!(windows) {
+        return g;
+    }
+    match g {
+        "\u{E8BB}" => "\u{F0156}",
+        "\u{E921}" => "\u{F05B0}",
+        "\u{E72B}" => "\u{F060}",
+        "\u{E781}" => "\u{F0EB}",
+        "\u{E962}" => "\u{F037D}",
+        "\u{E9D9}" => "\u{F04C5}",
+        "\u{E713}" => "\u{F013}",
+        "Personalizar  \u{E76C}" => "Personalizar  \u{F054}",
+        x => x,
+    }
+}
+
 fn setup_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
+    #[cfg(windows)]
     let load = |name: &str| std::fs::read(format!(r"C:\Windows\Fonts\{name}")).ok();
+    #[cfg(target_os = "linux")]
+    let load = |name: &str| {
+        let alt: &[&str] = match name {
+            "segoeui.ttf" => &["/usr/share/fonts/noto/NotoSans-Regular.ttf", "/usr/share/fonts/TTF/DejaVuSans.ttf"],
+            "seguisb.ttf" => &["/usr/share/fonts/noto/NotoSans-SemiBold.ttf", "/usr/share/fonts/noto/NotoSans-Medium.ttf"],
+            "segoeuil.ttf" => &["/usr/share/fonts/noto/NotoSans-Light.ttf"],
+            "segmdl2.ttf" => &["/usr/share/fonts/TTF/JetBrainsMonoNerdFont-Regular.ttf", "/usr/share/fonts/TTF/SymbolsNerdFont-Regular.ttf"],
+            "seguisym.ttf" => &["/usr/share/fonts/noto/NotoSansSymbols2-Regular.ttf"],
+            _ => &[],
+        };
+        alt.iter().find_map(|p| std::fs::read(p).ok())
+    };
     let mut add = |key: &str, file: &str, fam: Option<&str>| {
         if let Some(b) = load(file) {
             fonts.font_data.insert(key.into(), egui::FontData::from_owned(b));
@@ -98,6 +129,14 @@ fn setup_fonts(ctx: &egui::Context) {
                     fam.push(x);
                 }
             }
+        }
+    }
+    // En Linux la fuente de iconos (Nerd Font) trae letras monoespaciadas: el texto va primero.
+    #[cfg(target_os = "linux")]
+    if let Some(fam) = fonts.families.get_mut(&FontFamily::Name("icons".into())) {
+        if let Some(i) = fam.iter().position(|x| x == "mdl2") {
+            let m = fam.remove(i);
+            fam.push(m);
         }
     }
     ctx.set_fonts(fonts);
@@ -136,6 +175,7 @@ impl LumenApp {
     pub fn new(cc: &eframe::CreationContext, state: State, tx: Sender<Cmd>, installer: bool, hidden: bool) -> Self {
         setup_fonts(&cc.egui_ctx);
         state.lock().unwrap().ctx = Some(cc.egui_ctx.clone());
+        sys::set_ctx(&cc.egui_ctx);
         let tray = if installer { None } else { make_tray(&cc.egui_ctx) };
         if hidden {
             sys::hide_window();
@@ -163,7 +203,28 @@ impl LumenApp {
     }
 }
 
+#[cfg(target_os = "linux")]
 fn make_tray(ctx: &egui::Context) -> Option<tray_icon::TrayIcon> {
+    // tray-icon en Linux necesita GTK con su propio bucle de eventos.
+    let ctx = ctx.clone();
+    std::thread::spawn(move || {
+        if gtk::init().is_err() {
+            return;
+        }
+        if let Some(t) = build_tray(&ctx) {
+            std::mem::forget(t);
+            gtk::main();
+        }
+    });
+    None
+}
+
+#[cfg(windows)]
+fn make_tray(ctx: &egui::Context) -> Option<tray_icon::TrayIcon> {
+    build_tray(ctx)
+}
+
+fn build_tray(ctx: &egui::Context) -> Option<tray_icon::TrayIcon> {
     use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
     let menu = Menu::new();
     let open = MenuItem::with_id("open", "Abrir Lumen", true, None);
@@ -496,7 +557,7 @@ impl LumenApp {
             if r.hovered() {
                 ui.painter().rect_filled(back, Rounding::same(8.0), PANEL2);
             }
-            ui.painter().text(back.center(), Align2::CENTER_CENTER, "\u{E72B}", icon_font(), TXT);
+            ui.painter().text(back.center(), Align2::CENTER_CENTER, ic("\u{E72B}"), icon_font(), TXT);
             if r.clicked() {
                 self.page = Page::Home;
             }
@@ -512,7 +573,7 @@ impl LumenApp {
             if resp.hovered() {
                 ui.painter().rect_filled(r, Rounding::same(6.0), if id == "close" { Color32::from_rgb(196, 43, 28) } else { PANEL2 });
             }
-            ui.painter().text(r.center(), Align2::CENTER_CENTER, glyph, FontId::new(10.0, FontFamily::Name("icons".into())), TXT);
+            ui.painter().text(r.center(), Align2::CENTER_CENTER, ic(glyph), FontId::new(10.0, FontFamily::Name("icons".into())), TXT);
             if resp.clicked() {
                 if id == "close" {
                     if self.installer {
@@ -562,7 +623,7 @@ impl LumenApp {
                 let kr = Rect::from_center_size(card.center() + vec2(0.0, 20.0), vec2(380.0, 130.0));
                 draw_keyboard(p, kr, kbl.unwrap_or_default(), t, kbc, &kb_live);
             }
-            p.text(card.center_bottom() - vec2(0.0, 22.0), Align2::CENTER_CENTER, "Personalizar  \u{E76C}", FontId::new(13.0, FontFamily::Name("icons".into())), lerp_col(MUTED, ACC, hov));
+            p.text(card.center_bottom() - vec2(0.0, 22.0), Align2::CENTER_CENTER, ic("Personalizar  \u{E76C}"), FontId::new(13.0, FontFamily::Name("icons".into())), lerp_col(MUTED, ACC, hov));
             if resp.clicked() {
                 self.page = if k == 0 { Page::Lights } else { Page::Kb };
             }
@@ -583,7 +644,7 @@ impl LumenApp {
             if sel || resp.hovered() {
                 ui.painter().rect_filled(r, Rounding::same(12.0), lerp_col(PANEL2, ACC, t));
             }
-            ui.painter().text(r.center(), Align2::CENTER_CENTER, *glyph, FontId::new(20.0, FontFamily::Name("icons".into())), TXT);
+            ui.painter().text(r.center(), Align2::CENTER_CENTER, ic(glyph), FontId::new(20.0, FontFamily::Name("icons".into())), TXT);
             if resp.clicked() {
                 self.page = *pg;
                 self.capturing = false;
@@ -947,7 +1008,7 @@ impl LumenApp {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 toggle(ui, &mut cfg.autostart);
-                ui.label("Iniciar con Windows");
+                ui.label(sys::AUTOSTART_LABEL);
             });
             ui.horizontal(|ui| {
                 toggle(ui, &mut cfg.start_hidden);
@@ -1008,7 +1069,7 @@ impl LumenApp {
         child.horizontal(|ui| {
             ui.add_space((ui.available_width() - 260.0).max(0.0) / 2.0);
             toggle(ui, &mut self.install_auto);
-            ui.label("Iniciar con Windows");
+            ui.label(sys::AUTOSTART_LABEL);
         });
         child.add_space(14.0);
         if primary(&mut child, "     Instalar     ").clicked() {

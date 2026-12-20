@@ -29,6 +29,7 @@ fn main() {
         sys::uninstall();
         return;
     }
+    #[cfg(windows)]
     unsafe {
         windows_sys::Win32::UI::HiDpi::SetProcessDpiAwarenessContext(windows_sys::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
@@ -50,6 +51,7 @@ fn main() {
     let opts = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title(sys::TITLE)
+            .with_app_id("lumen")
             .with_inner_size(size)
             .with_min_inner_size([980.0, 640.0])
             .with_decorations(false)

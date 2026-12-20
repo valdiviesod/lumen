@@ -1,0 +1,5 @@
+# Lumen: acceso sin root a los dispositivos HID que controla.
+# Logitech G203 LIGHTSYNC
+KERNEL=="hidraw*", ATTRS{idVendor}=="046d", ATTRS{idProduct}=="c092", TAG+="uaccess"
+# Royal Kludge R65 (cable / 2.4 GHz)
+KERNEL=="hidraw*", ATTRS{idVendor}=="342d", TAG+="uaccess"

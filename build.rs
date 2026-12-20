@@ -1,6 +1,7 @@
 use std::{env, path::PathBuf, process::Command};
 fn main() {
     println!("cargo:rerun-if-changed=assets/lumen.ico");
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") { return; }
     let ico = PathBuf::from("assets/lumen.ico");
     if !ico.exists() { return; }
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());

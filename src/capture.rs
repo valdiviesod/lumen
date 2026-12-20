@@ -1,54 +1,16 @@
-//! Muestreo de pantalla vía GDI: reduce todo el escritorio a una miniatura con HALFTONE.
-use windows_sys::Win32::Graphics::Gdi::*;
-use windows_sys::Win32::UI::WindowsAndMessaging::*;
+//! Muestreo de pantalla: implementación por plataforma + cálculo de color común.
+#[cfg(windows)]
+#[path = "capture_win.rs"]
+mod imp;
+#[cfg(target_os = "linux")]
+#[path = "capture_linux.rs"]
+mod imp;
+pub use imp::Sampler;
 
 pub const W: i32 = 48;
 pub const H: i32 = 27;
 
-pub struct Sampler {
-    screen: HDC,
-    mem: HDC,
-    bmp: HBITMAP,
-    pub px: Vec<u8>,
-}
-
-unsafe impl Send for Sampler {}
-
 impl Sampler {
-    pub fn new() -> Self {
-        unsafe {
-            let screen = GetDC(std::ptr::null_mut());
-            let mem = CreateCompatibleDC(screen);
-            let bmp = CreateCompatibleBitmap(screen, W, H);
-            SelectObject(mem, bmp);
-            SetStretchBltMode(mem, HALFTONE);
-            SetBrushOrgEx(mem, 0, 0, std::ptr::null_mut());
-            Sampler { screen, mem, bmp, px: vec![0; (W * H * 4) as usize] }
-        }
-    }
-
-    /// Captura y devuelve píxeles BGRA de W×H.
-    pub fn grab(&mut self) -> bool {
-        unsafe {
-            let x = GetSystemMetrics(SM_XVIRTUALSCREEN);
-            let y = GetSystemMetrics(SM_YVIRTUALSCREEN);
-            let sw = GetSystemMetrics(SM_CXSCREEN);
-            let sh = GetSystemMetrics(SM_CYSCREEN);
-            let _ = (x, y);
-            if StretchBlt(self.mem, 0, 0, W, H, self.screen, 0, 0, sw, sh, SRCCOPY) == 0 {
-                return false;
-            }
-            let mut bi: BITMAPINFO = std::mem::zeroed();
-            bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
-            bi.bmiHeader.biWidth = W;
-            bi.bmiHeader.biHeight = -H;
-            bi.bmiHeader.biPlanes = 1;
-            bi.bmiHeader.biBitCount = 32;
-            bi.bmiHeader.biCompression = BI_RGB;
-            GetDIBits(self.mem, self.bmp, 0, H as u32, self.px.as_mut_ptr() as _, &mut bi, DIB_RGB_COLORS) != 0
-        }
-    }
-
     /// Color dominante de una franja vertical [x0,x1) — pesa más los píxeles saturados.
     pub fn zone(&self, x0: i32, x1: i32) -> [f32; 3] {
         let (mut r, mut g, mut b, mut wsum) = (0f32, 0f32, 0f32, 0f32);
@@ -89,12 +51,3 @@ impl Sampler {
     }
 }
 
-impl Drop for Sampler {
-    fn drop(&mut self) {
-        unsafe {
-            DeleteObject(self.bmp);
-            DeleteDC(self.mem);
-            ReleaseDC(std::ptr::null_mut(), self.screen);
-        }
-    }
-}

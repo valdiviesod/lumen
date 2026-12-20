@@ -1,6 +1,6 @@
 # Lumen
 
-Lightweight Windows app (Rust, a single `.exe`) that replaces Logitech G HUB for the **Logitech G203 LIGHTSYNC** and manages the **Royal Kludge R65** keyboard. The lighting on both devices follows the colors on the screen.
+Lightweight Windows and Linux app (Rust, a single binary) that replaces Logitech G HUB for the **Logitech G203 LIGHTSYNC** and manages the **Royal Kludge R65** keyboard. The lighting on both devices follows the colors on the screen.
 
 ## Features
 
@@ -13,7 +13,7 @@ Lightweight Windows app (Rust, a single `.exe`) that replaces Logitech G HUB for
 - With the **Lumen firmware** (QMK, `firmware/qmk`): per-key screen sync streamed over raw HID, without writing to flash. When Lumen closes, the keyboard goes back to its saved effect.
 
 **App**
-- G HUB-style dark interface, system tray, start with Windows.
+- G HUB-style dark interface, system tray, start with the system (Windows or Linux).
 - Single-file installer (`Lumen-Setup.exe`), uninstallable from Settings.
 
 ## Build
@@ -28,6 +28,21 @@ Run the generated `.exe` to open the installer. Flags:
 - `--install`: silent install
 - `--portable`: run without installing
 - `--uninstall`: uninstall
+
+## Linux
+
+Tested on Arch (Omarchy / Hyprland, Wayland). Requirements: Rust, GTK 3, `libayatana-appindicator` (tray icon) and `grim` (screen capture on Wayland).
+
+```bash
+./linux/install.sh
+```
+
+It builds the release binary, installs the udev rule `linux/70-lumen.rules` (asks for sudo; it gives your user access to the G203 and R65 `hidraw` devices) and runs `lumen --install`, which puts:
+- the binary in `~/.local/bin/lumen`;
+- a menu entry in `~/.local/share/applications/lumen.desktop`;
+- an autostart entry in `~/.config/autostart/lumen.desktop` (when "Iniciar con el sistema" is on).
+
+Config lives in `~/.config/lumen/config.json`. On Hyprland, closing the window hides it in the special workspace `special:lumen`; the tray icon or running `lumen` again brings it back. Uninstall from Ajustes or with `lumen --uninstall`.
 
 ## R65 firmware (optional, at your own risk)
 
