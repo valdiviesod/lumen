@@ -10,6 +10,14 @@ pub use imp::Sampler;
 pub const W: i32 = 48;
 pub const H: i32 = 27;
 
+/// Peso de un píxel: los colores saturados dominan con fuerza (cuadrático), así
+/// un poco de contenido de color gana a un fondo oscuro/gris que ocupa casi todo.
+fn weight(r: f32, g: f32, b: f32) -> f32 {
+    let mx = r.max(g).max(b);
+    let d = mx - r.min(g).min(b);
+    d * d / 64.0 + mx * 0.05 + 1.0
+}
+
 impl Sampler {
     /// Color dominante de una franja vertical [x0,x1) — pesa más los píxeles saturados.
     pub fn zone(&self, x0: i32, x1: i32) -> [f32; 3] {
@@ -18,9 +26,7 @@ impl Sampler {
             for x in x0..x1 {
                 let i = ((y * W + x) * 4) as usize;
                 let (bb, gg, rr) = (self.px[i] as f32, self.px[i + 1] as f32, self.px[i + 2] as f32);
-                let mx = rr.max(gg).max(bb);
-                let mn = rr.min(gg).min(bb);
-                let w = (mx - mn) + 6.0 + mx * 0.05;
+                let w = weight(rr, gg, bb);
                 r += rr * w;
                 g += gg * w;
                 b += bb * w;
@@ -39,8 +45,7 @@ impl Sampler {
             for x in (cx - 2).max(0)..=(cx + 2).min(W - 1) {
                 let i = ((y * W + x) * 4) as usize;
                 let (bb, gg, rr) = (self.px[i] as f32, self.px[i + 1] as f32, self.px[i + 2] as f32);
-                let mx = rr.max(gg).max(bb);
-                let w = (mx - rr.min(gg).min(bb)) + 6.0 + mx * 0.05;
+                let w = weight(rr, gg, bb);
                 r += rr * w;
                 g += gg * w;
                 b += bb * w;

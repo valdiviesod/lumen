@@ -73,14 +73,66 @@ fn desktop_entry(args: &str, extra: &str) -> String {
     )
 }
 
+// ---------- servicio systemd (mantiene Lumen vivo en segundo plano) ----------
+// Lumen corre como servicio de usuario con Restart=on-failure: si lo matan
+// (botón "Terminate" de Hyprland, crash, kill) systemd lo vuelve a levantar.
+// "Salir" desde la bandeja termina con código 0 y no se reinicia.
+const UNIT: &str = "lumen.service";
+fn unit_path() -> PathBuf {
+    config_home().join("systemd/user").join(UNIT)
+}
+fn runtime_dir() -> PathBuf {
+    std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir)
+}
+fn systemctl(args: &[&str]) -> bool {
+    Command::new("systemctl").arg("--user").args(args).stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false)
+}
+fn write_unit() {
+    let p = unit_path();
+    let _ = std::fs::create_dir_all(p.parent().unwrap());
+    let _ = std::fs::write(
+        &p,
+        format!(
+            "[Unit]\nDescription=Lumen - iluminación G203 / RK R65\nPartOf=graphical-session.target\nAfter=graphical-session.target\n\n[Service]\nExecStart=\"{}\" --service\nRestart=on-failure\nRestartSec=2\n\n[Install]\nWantedBy=graphical-session.target\n",
+            installed_exe().display()
+        ),
+    );
+    systemctl(&["daemon-reload"]);
+}
+
 pub fn set_autostart(on: bool) {
-    let p = autostart_path();
-    if on {
-        let _ = std::fs::create_dir_all(p.parent().unwrap());
-        let _ = std::fs::write(&p, desktop_entry(" --tray", "X-GNOME-Autostart-enabled=true\n"));
-    } else {
-        let _ = std::fs::remove_file(p);
+    // el arranque lo hace systemd; la entrada XDG duplicaría la instancia
+    let _ = std::fs::remove_file(autostart_path());
+    if !unit_path().exists() {
+        write_unit();
     }
+    systemctl(&[if on { "enable" } else { "disable" }, UNIT]);
+}
+
+/// Lanzado desde el menú (no por systemd): delega en el servicio para que
+/// quede supervisado. true = ya se encargó el servicio, salir.
+pub fn delegate_to_service(args: &[String]) -> bool {
+    if args.iter().any(|a| a == "--service" || a == "--portable") || !is_installed_copy() || !unit_path().exists() {
+        return false;
+    }
+    if systemctl(&["is-active", "--quiet", UNIT]) {
+        return false; // ya corre: single_instance() muestra la ventana existente
+    }
+    let _ = std::fs::write(runtime_dir().join("lumen.show"), "");
+    systemctl(&["start", UNIT])
+}
+
+/// ¿Arrancar oculto? Bajo el servicio: oculto tras un reinicio (el usuario lo
+/// había cerrado) o si así se configuró, salvo que se pidiera mostrar la ventana.
+pub fn start_hidden(args: &[String], cfg: &Config) -> bool {
+    let show = std::fs::remove_file(runtime_dir().join("lumen.show")).is_ok();
+    if args.iter().any(|a| a == "--service") {
+        let marker = runtime_dir().join("lumen.started");
+        let restarted = marker.exists();
+        let _ = std::fs::write(&marker, "");
+        return !show && (restarted || cfg.start_hidden);
+    }
+    args.iter().any(|a| a == "--tray") && cfg.start_hidden
 }
 
 /// Instala la copia actual en ~/.local/bin/lumen con su entrada de menú.
@@ -88,6 +140,7 @@ pub fn install(autostart: bool) -> Result<(), String> {
     std::fs::create_dir_all(install_dir()).map_err(|e| e.to_string())?;
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     let exe = installed_exe();
+    systemctl(&["stop", UNIT]);
     if me.canonicalize().ok() != exe.canonicalize().ok() {
         // cierra la instancia instalada y reemplaza el binario (unlink: evita "text file busy")
         if let Ok(o) = Command::new("pgrep").args(["-x", "lumen"]).output() {
@@ -106,19 +159,30 @@ pub fn install(autostart: bool) -> Result<(), String> {
     let d = desktop_path();
     std::fs::create_dir_all(d.parent().unwrap()).map_err(|e| e.to_string())?;
     std::fs::write(&d, desktop_entry("", "")).map_err(|e| e.to_string())?;
+    write_unit();
     set_autostart(autostart);
     let _ = Command::new("update-desktop-database").arg(d.parent().unwrap()).stderr(Stdio::null()).status();
     Ok(())
 }
 
 pub fn uninstall() {
-    set_autostart(false);
+    systemctl(&["disable", "--now", UNIT]);
+    let _ = std::fs::remove_file(unit_path());
+    systemctl(&["daemon-reload"]);
+    let _ = std::fs::remove_file(autostart_path());
     let _ = std::fs::remove_file(desktop_path());
     let _ = std::fs::remove_file(icon_path());
     let _ = std::fs::remove_file(installed_exe());
 }
 
 pub fn launch_installed() {
+    if unit_path().exists() {
+        let _ = std::fs::write(runtime_dir().join("lumen.show"), "");
+        let _ = std::fs::remove_file(runtime_dir().join("lumen.started"));
+        if systemctl(&["restart", UNIT]) {
+            return;
+        }
+    }
     let _ = Command::new(installed_exe()).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
 }
 
@@ -159,7 +223,8 @@ fn hypr_show(w: &str) {
 
 pub fn show_window() {
     if hyprland() {
-        hypr_show(&win());
+        let w = win();
+        std::thread::spawn(move || hypr_show(&w));
     }
     if let Some(c) = CTX.get() {
         c.send_viewport_cmd(eframe::egui::ViewportCommand::Visible(true));
@@ -169,7 +234,8 @@ pub fn show_window() {
 }
 pub fn hide_window() {
     if hyprland() {
-        hypr_move("special:lumen", &win());
+        let w = win();
+        std::thread::spawn(move || hypr_move("special:lumen", &w));
     } else if let Some(c) = CTX.get() {
         c.send_viewport_cmd(eframe::egui::ViewportCommand::Visible(false));
     }

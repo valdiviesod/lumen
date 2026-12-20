@@ -190,3 +190,10 @@ pub fn single_instance() -> bool {
 
 pub const AUTOSTART_LABEL: &str = "Iniciar con Windows";
 pub fn set_ctx(_: &eframe::egui::Context) {}
+
+pub fn delegate_to_service(_: &[String]) -> bool {
+    false
+}
+pub fn start_hidden(args: &[String], cfg: &crate::worker::Config) -> bool {
+    args.iter().any(|a| a == "--tray") && cfg.start_hidden
+}

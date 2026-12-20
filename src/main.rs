@@ -33,13 +33,16 @@ fn main() {
     unsafe {
         windows_sys::Win32::UI::HiDpi::SetProcessDpiAwarenessContext(windows_sys::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
+    if sys::delegate_to_service(&args) {
+        return;
+    }
     let installer = !sys::is_installed_copy() && !args.iter().any(|a| a == "--portable");
     if !sys::single_instance() && !installer {
         return;
     }
 
     let cfg = sys::load_config();
-    let hidden = !installer && (args.iter().any(|a| a == "--tray") && cfg.start_hidden);
+    let hidden = !installer && sys::start_hidden(&args, &cfg);
     let state = Arc::new(Mutex::new(worker::Shared { cfg, ..Default::default() }));
     let (tx, rx) = std::sync::mpsc::channel();
     if !installer {
@@ -59,6 +62,10 @@ fn main() {
             .with_visible(!hidden)
             .with_icon(icon),
         centered: true,
+        // Sin vsync: en Wayland, si la ventana no es visible (workspace especial,
+        // minimizada) el compositor deja de mandar frame callbacks y eglSwapBuffers
+        // bloquearía el hilo principal -> Hyprland la marca "Not Responding".
+        vsync: false,
         ..Default::default()
     };
     let _ = eframe::run_native(sys::TITLE, opts, Box::new(move |cc| Ok(Box::new(ui::LumenApp::new(cc, state, tx, installer, hidden)))));

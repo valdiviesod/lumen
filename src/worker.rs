@@ -112,7 +112,9 @@ fn to_hsv(c: [f32; 3]) -> (f32, f32, f32) {
 fn vivid(c: [f32; 3], boost: f32) -> [f32; 3] {
     let (h, s, v) = to_hsv(c);
     let s2 = (s * (1.0 + boost * 1.5)).min(1.0);
-    let v2 = (v * (1.0 + boost * 0.35)).min(1.0);
+    // Los LEDs son lineales: un valor de 30/255 se ve apagado. Curva perceptual
+    // con piso, para que una pantalla oscura siga mostrando su tono.
+    let v2 = (0.2 + 0.8 * v.sqrt() * (1.0 + boost * 0.35)).min(1.0);
     hsv(h, s2, v2)
 }
 
@@ -143,6 +145,8 @@ fn run(state: State, rx: Receiver<Cmd>) {
     let mut last_send_t = Instant::now();
     let t0 = Instant::now();
     let frame = Duration::from_millis(33);
+    let dbg = std::env::var_os("LUMEN_DEBUG").is_some();
+    let mut dbg_t = Instant::now();
 
     loop {
         let tick = Instant::now();
@@ -376,6 +380,11 @@ fn run(state: State, rx: Receiver<Cmd>) {
             if st.colors != out {
                 st.colors = out;
             }
+        }
+        if dbg && dbg_t.elapsed() > Duration::from_secs(1) {
+            dbg_t = Instant::now();
+            eprintln!("[lumen] effect={:?} grab={} mouse={} lost={} out={:?} kb={} kb_lumen={} kb_sync={} streaming={} tick={:?}",
+                cfg.effect, sampler_ok, mouse.is_some(), lost, out, kb.is_some(), kb.as_ref().map_or(false, |k| k.is_lumen()), cfg.kb_sync, kb_streaming, tick.elapsed());
         }
         let el = tick.elapsed();
         if el < frame {
