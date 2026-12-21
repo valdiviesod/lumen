@@ -111,10 +111,10 @@ fn to_hsv(c: [f32; 3]) -> (f32, f32, f32) {
 
 fn vivid(c: [f32; 3], boost: f32) -> [f32; 3] {
     let (h, s, v) = to_hsv(c);
-    let s2 = (s * (1.0 + boost * 1.5)).min(1.0);
-    // Los LEDs son lineales: un valor de 30/255 se ve apagado. Curva perceptual
-    // con piso, para que una pantalla oscura siga mostrando su tono.
-    let v2 = (0.2 + 0.8 * v.sqrt() * (1.0 + boost * 0.35)).min(1.0);
+    // Tonos pastel: conservamos el matiz de la pantalla pero con saturación
+    // contenida (mezcla con blanco) y siempre claros, aunque la pantalla sea oscura.
+    let s2 = ((s * (1.0 + boost * 1.5)).min(1.0)) * 0.5;
+    let v2 = (0.75 + 0.25 * v.sqrt()).min(1.0);
     hsv(h, s2, v2)
 }
 
@@ -315,6 +315,9 @@ fn run(state: State, rx: Receiver<Cmd>) {
                 let have = cfg.effect == Effect::Screen && sampler_ok;
                 let ka = if cfg.effect == Effect::Screen { alpha } else { 1.0 };
                 let mut out_kb = Vec::with_capacity(k.leds.len());
+                // Los LEDs del teclado no corrigen gamma (el mouse sí): un 25 % lineal
+                // se ve casi al máximo. Aplicamos el brillo en escala perceptual.
+                let kb_bright = cfg.brightness.clamp(0.0, 1.0).powf(2.2);
                 for (i, &(x, y)) in k.leds.iter().enumerate() {
                     let u = x as f32 / 224.0;
                     let v = y as f32 / 64.0;
@@ -328,7 +331,7 @@ fn run(state: State, rx: Receiver<Cmd>) {
                     let mut o = [0u8; 3];
                     for j in 0..3 {
                         c[j] += (tgt[j] - c[j]) * ka;
-                        o[j] = (c[j] * cfg.brightness).clamp(0.0, 255.0) as u8;
+                        o[j] = (c[j] * kb_bright).clamp(0.0, 255.0) as u8;
                     }
                     out_kb.push(o);
                 }
