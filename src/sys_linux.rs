@@ -235,7 +235,21 @@ pub fn show_window() {
 pub fn hide_window() {
     if hyprland() {
         let w = win();
-        std::thread::spawn(move || hypr_move("special:lumen", &w));
+        std::thread::spawn(move || {
+            // al arrancar la ventana puede no existir aún: espera a que se mapee
+            let pid = std::process::id() as i64;
+            for _ in 0..50 {
+                let mapped = hypr(&["clients", "-j"])
+                    .and_then(|j| serde_json::from_str::<serde_json::Value>(&j).ok())
+                    .and_then(|v| v.as_array().map(|a| a.iter().any(|c| c["pid"].as_i64() == Some(pid))))
+                    .unwrap_or(false);
+                if mapped {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            hypr_move("special:lumen", &w);
+        });
     } else if let Some(c) = CTX.get() {
         c.send_viewport_cmd(eframe::egui::ViewportCommand::Visible(false));
     }
